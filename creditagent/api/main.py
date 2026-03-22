@@ -25,7 +25,7 @@ from mock_data.personas import PERSONAS
 app = FastAPI(
     title="CreditAgent API",
     description="AI Multi-Agent Credit Assessment System for SMEs",
-    version="1.0.0",
+    version="2.0.0",
 )
 
 app.add_middleware(
@@ -40,7 +40,7 @@ app.add_middleware(
 _orchestrator = None
 
 
-def get_orchestrator() -> OrchestratorAgent:
+def get_orchestrator():
     global _orchestrator
     if _orchestrator is None:
         _orchestrator = OrchestratorAgent()
@@ -51,6 +51,47 @@ def get_orchestrator() -> OrchestratorAgent:
 
 class AssessRequest(BaseModel):
     borrower_id: str
+
+
+class CustomBankData(BaseModel):
+    monthly_income: float = 30_000_000
+    dti: float = 0.35
+    on_time_rate: float = 0.85
+    annual_inc: Optional[float] = None
+    loan_amnt: float = 50_000_000
+    revol_util: float = 0.40
+    open_acc: int = 3
+    pub_rec: int = 0
+    delinq_2yrs: int = 0
+    inq_last_6mths: int = 1
+    mort_acc: int = 0
+    int_rate: float = 12.0
+
+
+class CustomUtilityData(BaseModel):
+    on_time_rate: float = 0.85
+    months_history: int = 24
+
+
+class CustomMobileData(BaseModel):
+    monthly_volume: float = 20_000_000
+    consistency_score: float = 0.75
+
+
+class CustomProfile(BaseModel):
+    gender: str = "male"
+    age_group: str = "25-35"
+    region: str = "urban"
+    employment_type: str = "employee"
+
+
+class CustomAssessRequest(BaseModel):
+    name: str = "Custom User"
+    bank_data: Optional[CustomBankData] = None
+    utility_data: Optional[CustomUtilityData] = None
+    mobile_data: Optional[CustomMobileData] = None
+    profile: CustomProfile = CustomProfile()
+    has_bank_account: bool = True
 
 
 class CreditAssessmentResult(BaseModel):
@@ -111,11 +152,7 @@ def list_personas():
 
 @app.post("/assess", response_model=CreditAssessmentResult)
 def assess(request: AssessRequest):
-    """
-    Run full credit assessment for a borrower.
-
-    Body: {"borrower_id": "borrower_001"}
-    """
+    """Run credit assessment for a pre-defined persona."""
     if request.borrower_id not in PERSONAS:
         raise HTTPException(
             status_code=404,
@@ -124,7 +161,6 @@ def assess(request: AssessRequest):
         )
 
     orchestrator = get_orchestrator()
-
     try:
         result = orchestrator.run(request.borrower_id)
     except Exception as e:
@@ -132,5 +168,71 @@ def assess(request: AssessRequest):
 
     if "error" in result:
         raise HTTPException(status_code=422, detail=result["error"])
-
     return result
+
+
+@app.post("/assess-custom", response_model=CreditAssessmentResult)
+def assess_custom(request: CustomAssessRequest):
+    """
+    Run credit assessment for user-provided custom data.
+
+    If has_bank_account=false, bank_data is ignored (thin-file assessment).
+    At least one of: bank_data, utility_data, or mobile_data must be provided.
+    """
+    # Build persona-like dict from request
+    custom_persona = {
+        "name": request.name,
+        "scenario": "Custom input assessment",
+        "bank_data": None,
+        "utility_data": None,
+        "mobile_data": None,
+        "profile": request.profile.model_dump(),
+    }
+
+    # Bank data
+    if request.has_bank_account and request.bank_data:
+        bd = request.bank_data.model_dump()
+        if bd.get("annual_inc") is None:
+            bd["annual_inc"] = bd["monthly_income"] * 12
+        custom_persona["bank_data"] = bd
+
+    # Utility data
+    if request.utility_data:
+        custom_persona["utility_data"] = request.utility_data.model_dump()
+
+    # Mobile data
+    if request.mobile_data:
+        custom_persona["mobile_data"] = request.mobile_data.model_dump()
+
+    # Validate: at least 1 data source
+    has_any = any([
+        custom_persona["bank_data"],
+        custom_persona["utility_data"],
+        custom_persona["mobile_data"],
+    ])
+    if not has_any:
+        raise HTTPException(
+            status_code=422,
+            detail="At least one data source required (bank, utility, or mobile data)."
+        )
+
+    orchestrator = get_orchestrator()
+    try:
+        result = orchestrator.run_custom(custom_persona)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+    if "error" in result:
+        raise HTTPException(status_code=422, detail=result["error"])
+    return result
+
+
+@app.get("/agent-info")
+def agent_info():
+    """Return info about the current orchestration mode."""
+    from agents.orchestrator import USE_AGENTIC
+    return {
+        "agentic_mode": USE_AGENTIC,
+        "architecture": "Smart-Execute (1 LLM call)" if USE_AGENTIC else "Legacy Pipeline (no LLM)",
+        "llm_provider": os.getenv("LLM_PROVIDER", "gemini"),
+    }

@@ -1,6 +1,9 @@
 """
 orchestrator.py
 OrchestratorAgent — coordinate all specialist agents.
+
+If USE_AGENTIC=true, delegates to AgenticOrchestratorAgent (LLM-driven).
+Otherwise, uses the deterministic pipeline below.
 """
 
 import sys
@@ -17,9 +20,25 @@ from agents.risk_decision import RiskDecisionAgent
 from agents.explainability import ExplainabilityAgent
 from agents.bias_fairness import BiasFairnessAgent
 
+USE_AGENTIC = os.getenv("USE_AGENTIC", "true").lower() in ("true", "1", "yes")
 
-class OrchestratorAgent:
-    """Master agent coordinating the full credit assessment pipeline."""
+
+def OrchestratorAgent():
+    """Factory: returns agentic or legacy orchestrator based on USE_AGENTIC flag."""
+    if USE_AGENTIC:
+        try:
+            from agents.agentic_orchestrator import AgenticOrchestratorAgent
+            print("[orchestrator] Agentic mode: using AgenticOrchestratorAgent (LLM-driven)")
+            return AgenticOrchestratorAgent()
+        except Exception as e:
+            print(f"[orchestrator] WARNING: Agentic mode failed ({e}), falling back to legacy pipeline.")
+
+    print("[orchestrator] Legacy mode: using LegacyOrchestratorAgent (no LLM)")
+    return LegacyOrchestratorAgent()
+
+
+class LegacyOrchestratorAgent:
+    """Deterministic pipeline — no LLM calls."""
 
     def __init__(self):
         self.data_agent = DataCollectionAgent()
@@ -30,39 +49,34 @@ class OrchestratorAgent:
         self.fairness_agent = BiasFairnessAgent()
 
     def run(self, borrower_id: str) -> dict:
-        """
-        Full credit assessment pipeline.
+        """Full pipeline for pre-defined persona."""
+        try:
+            data = self.data_agent.run(borrower_id)
+        except (InsufficientDataError, ValueError) as e:
+            return {"error": str(e), "borrower_id": borrower_id}
+        return self._execute_pipeline(borrower_id, data)
 
-        Returns
-        -------
-        CreditAssessmentResult dict
-        """
+    def run_custom(self, custom_data: dict) -> dict:
+        """Full pipeline for user-provided data."""
+        try:
+            data = self.data_agent.run_custom(custom_data)
+        except InsufficientDataError as e:
+            return {"error": str(e), "borrower_id": "custom_user"}
+        return self._execute_pipeline("custom_user", data)
+
+    def _execute_pipeline(self, borrower_id: str, data: dict) -> dict:
         start_time = time.time()
         agent_pipeline = []
 
-        # ── Step 1: Data Collection ──────────────────────────────────────────
-        agent_pipeline.append({"agent": "DataCollectionAgent", "status": "running"})
-        try:
-            data = self.data_agent.run(borrower_id)
-            agent_pipeline[-1]["status"] = "done"
-            agent_pipeline[-1]["output"] = (
-                f"Completeness: {data['data_completeness']:.0%} | "
-                f"Sources: {sum(data['sources_available'].values())}/3"
-            )
-        except InsufficientDataError as e:
-            return {"error": str(e), "borrower_id": borrower_id}
+        agent_pipeline.append({"agent": "DataCollectionAgent", "status": "done",
+            "output": f"Completeness: {data['data_completeness']:.0%}"})
 
-        # ── Step 2: Financial + Alternative scoring (parallel) ───────────────
-        agent_pipeline.append({"agent": "FinancialScoringAgent", "status": "running"})
-        agent_pipeline.append({"agent": "AlternativeDataAgent", "status": "running"})
-
+        # Financial + Alternative scoring (parallel)
         def run_financial():
             return self.financial_agent.run(data["bank_data"])
-
         def run_alternative():
             return self.alternative_agent.run(
-                data["utility_data"],
-                data["mobile_data"],
+                data["utility_data"], data["mobile_data"],
                 has_bank_data=data["bank_data"] is not None,
             )
 
@@ -72,47 +86,36 @@ class OrchestratorAgent:
             financial_result = f_financial.result()
             alternative_result = f_alternative.result()
 
-        agent_pipeline[-2]["status"] = "done"
-        agent_pipeline[-2]["output"] = f"Financial score: {financial_result['financial_score']}"
-        agent_pipeline[-1]["status"] = "done"
-        agent_pipeline[-1]["output"] = f"Alternative score: {alternative_result['alternative_score']}"
+        agent_pipeline.append({"agent": "FinancialScoringAgent", "status": "done",
+            "output": f"Score: {financial_result['financial_score']}"})
+        agent_pipeline.append({"agent": "AlternativeDataAgent", "status": "done",
+            "output": f"Score: {alternative_result['alternative_score']}"})
 
-        # ── Step 3: Risk Decision ─────────────────────────────────────────────
-        agent_pipeline.append({"agent": "RiskDecisionAgent", "status": "running"})
+        # Risk Decision
         risk_result = self.risk_agent.run(
             financial_score=financial_result["financial_score"],
             alternative_score=alternative_result["alternative_score"],
             is_underbanked=financial_result["is_underbanked"],
         )
-        agent_pipeline[-1]["status"] = "done"
-        agent_pipeline[-1]["output"] = (
-            f"Decision: {risk_result['decision']} | "
-            f"Score: {risk_result['composite_score']} | "
-            f"{risk_result['risk_tier']}"
-        )
+        agent_pipeline.append({"agent": "RiskDecisionAgent", "status": "done",
+            "output": f"{risk_result['decision']} | Score: {risk_result['composite_score']}"})
 
-        # ── Step 4: Explainability + Fairness (parallel) ─────────────────────
-        agent_pipeline.append({"agent": "ExplainabilityAgent", "status": "running"})
-        agent_pipeline.append({"agent": "BiasFairnessAgent", "status": "running"})
-
+        # Explainability + Fairness (parallel)
         def run_explain():
             return self.explain_agent.run(
-                borrower_name=data["name"],
-                features=financial_result["features"],
+                borrower_name=data["name"], features=financial_result["features"],
                 shap_summary=financial_result["shap_summary"],
                 composite_score=risk_result["composite_score"],
                 financial_score=financial_result["financial_score"],
                 alternative_score=alternative_result["alternative_score"],
-                decision=risk_result["decision"],
-                risk_tier=risk_result["risk_tier"],
+                decision=risk_result["decision"], risk_tier=risk_result["risk_tier"],
                 is_underbanked=financial_result["is_underbanked"],
             )
-
         def run_fairness():
             return self.fairness_agent.run(
                 decision=risk_result["decision"],
                 composite_score=risk_result["composite_score"],
-                profile=data["profile"],
+                profile=data.get("profile", {}),
             )
 
         with ThreadPoolExecutor(max_workers=2) as executor:
@@ -121,32 +124,21 @@ class OrchestratorAgent:
             explain_result = f_explain.result()
             fairness_result = f_fairness.result()
 
-        agent_pipeline[-2]["status"] = "done"
-        agent_pipeline[-2]["output"] = f"Report generated ({len(explain_result['report'])} chars)"
-        agent_pipeline[-1]["status"] = "done"
-        agent_pipeline[-1]["output"] = (
-            f"Bias detected: {fairness_result['bias_detected']}"
-        )
+        agent_pipeline.append({"agent": "ExplainabilityAgent", "status": "done",
+            "output": f"Report: {len(explain_result['report'])} chars"})
+        agent_pipeline.append({"agent": "BiasFairnessAgent", "status": "done",
+            "output": f"Bias: {fairness_result['bias_detected']}"})
 
-        # ── Step 5: Override logic ────────────────────────────────────────────
+        # Override logic
         final_decision = risk_result["decision"]
         confidence = risk_result["confidence"]
-
         if fairness_result["bias_detected"] or confidence < 0.70:
             if final_decision == "APPROVE":
                 final_decision = "ESCALATE"
                 agent_pipeline.append({
-                    "agent": "OrchestratorAgent",
-                    "status": "override",
-                    "output": (
-                        f"Decision overridden APPROVE→ESCALATE "
-                        f"(bias_detected={fairness_result['bias_detected']}, "
-                        f"confidence={confidence:.2f})"
-                    ),
+                    "agent": "OrchestratorAgent", "status": "override",
+                    "output": f"APPROVE->ESCALATE (bias={fairness_result['bias_detected']}, conf={confidence:.2f})",
                 })
-
-        # ── Assemble result ───────────────────────────────────────────────────
-        processing_time_ms = int((time.time() - start_time) * 1000)
 
         return {
             "borrower_id": borrower_id,
@@ -165,7 +157,7 @@ class OrchestratorAgent:
             "report": explain_result["report"],
             "bias_detected": fairness_result["bias_detected"],
             "fairness_metrics": fairness_result["fairness_metrics"],
-            "processing_time_ms": processing_time_ms,
+            "processing_time_ms": int((time.time() - start_time) * 1000),
             "data_completeness": data["data_completeness"],
             "shap_summary": explain_result["shap_summary"],
             "score_breakdown": risk_result["score_breakdown"],
@@ -173,3 +165,4 @@ class OrchestratorAgent:
             "agent_pipeline": agent_pipeline,
             "confidence": confidence,
         }
+

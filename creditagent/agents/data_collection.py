@@ -31,8 +31,25 @@ class DataCollectionAgent:
             raise ValueError(f"Unknown borrower_id: {borrower_id}")
 
         persona = PERSONAS[borrower_id]
+        return self._build_result(borrower_id, persona)
 
-        # Count available data sources
+    def run_custom(self, custom_data: dict) -> dict:
+        """
+        Accept user-provided data directly (no persona lookup).
+
+        Parameters
+        ----------
+        custom_data : dict with keys: name, scenario, bank_data, utility_data,
+                      mobile_data, profile
+
+        Returns
+        -------
+        dict — same format as run()
+        """
+        return self._build_result("custom_user", custom_data)
+
+    def _build_result(self, borrower_id: str, persona: dict) -> dict:
+        """Shared logic for both run() and run_custom()."""
         sources = {
             "bank_data": persona.get("bank_data") is not None,
             "utility_data": persona.get("utility_data") is not None,
@@ -50,8 +67,8 @@ class DataCollectionAgent:
 
         return {
             "borrower_id": borrower_id,
-            "name": persona["name"],
-            "scenario": persona["scenario"],
+            "name": persona.get("name", "Custom User"),
+            "scenario": persona.get("scenario", "Custom input assessment"),
             "bank_data": persona.get("bank_data"),
             "utility_data": persona.get("utility_data"),
             "mobile_data": persona.get("mobile_data"),
