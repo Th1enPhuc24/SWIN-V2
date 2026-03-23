@@ -155,6 +155,9 @@ class LegacyOrchestratorAgent:
             "key_strengths": explain_result["key_strengths"],
             "key_concerns": explain_result["key_concerns"],
             "report": explain_result["report"],
+            "report_id": explain_result.get("report_id"),
+            "generated_at": explain_result.get("generated_at"),
+            "next_steps": explain_result.get("next_steps", []),
             "bias_detected": fairness_result["bias_detected"],
             "fairness_metrics": fairness_result["fairness_metrics"],
             "processing_time_ms": int((time.time() - start_time) * 1000),
@@ -164,5 +167,6 @@ class LegacyOrchestratorAgent:
             "alternative_signals": alternative_result["signals"],
             "agent_pipeline": agent_pipeline,
             "confidence": confidence,
+            "anomalies": data.get("anomalies", []),
         }
 

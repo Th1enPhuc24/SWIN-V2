@@ -109,6 +109,9 @@ class CreditAssessmentResult(BaseModel):
     key_strengths: List[str]
     key_concerns: List[str]
     report: str
+    report_id: Optional[str] = None
+    generated_at: Optional[str] = None
+    next_steps: List[str] = []
     bias_detected: bool
     fairness_metrics: Dict[str, Any]
     processing_time_ms: int
@@ -118,6 +121,7 @@ class CreditAssessmentResult(BaseModel):
     alternative_signals: Dict[str, Any]
     agent_pipeline: List[Dict[str, Any]]
     confidence: float
+    anomalies: List[str] = []
 
 
 class PersonaInfo(BaseModel):

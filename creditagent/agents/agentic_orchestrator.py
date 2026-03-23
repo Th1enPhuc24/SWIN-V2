@@ -248,6 +248,9 @@ class AgenticOrchestratorAgent:
             "key_strengths": explain["key_strengths"],
             "key_concerns": explain["key_concerns"],
             "report": explain["report"],
+            "report_id": explain.get("report_id"),
+            "generated_at": explain.get("generated_at"),
+            "next_steps": explain.get("next_steps", []),
             "reasoning": strategy_desc,
             "borrower_name": data["name"],
             "scenario": data["scenario"],
@@ -255,6 +258,7 @@ class AgenticOrchestratorAgent:
             "shap_summary": fin["shap_summary"],
             "score_breakdown": risk.get("score_breakdown", {}),
             "alternative_signals": alt_result.get("signals", {}),
+            "anomalies": data.get("anomalies", []),
         }
         for k, v in defaults.items():
             final.setdefault(k, v)

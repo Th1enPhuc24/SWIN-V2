@@ -8,6 +8,7 @@ import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from tools.report_generator import generate_report
+from tools.feature_engine import FEATURE_LABELS
 
 
 class ExplainabilityAgent:
@@ -32,13 +33,20 @@ class ExplainabilityAgent:
 
         Returns
         -------
-        dict with report (str), key_strengths (list), key_concerns (list)
+        dict with:
+            - report (str): Full report text
+            - report_id (str): UUID4 identifier
+            - generated_at (str): ISO8601 timestamp
+            - key_strengths (list)
+            - key_concerns (list)
+            - next_steps (list): Actionable recommendations
+            - shap_summary (dict)
         """
         key_strengths, key_concerns = self._extract_shap_insights(
             shap_summary, features, is_underbanked
         )
 
-        report = generate_report(
+        report_result = generate_report(
             borrower_name=borrower_name,
             composite_score=composite_score,
             risk_tier=risk_tier,
@@ -52,10 +60,14 @@ class ExplainabilityAgent:
         )
 
         return {
-            "report": report,
+            "report": report_result["report"],
+            "report_id": report_result["report_id"],
+            "generated_at": report_result["generated_at"],
             "key_strengths": key_strengths,
             "key_concerns": key_concerns,
+            "next_steps": report_result["next_steps"],
             "shap_summary": shap_summary,
+            "sections": report_result["sections"],
         }
 
     def _extract_shap_insights(
@@ -65,19 +77,6 @@ class ExplainabilityAgent:
         Extract top 3 strengths (negative SHAP = reduces default risk)
         and top 3 concerns (positive SHAP = increases default risk).
         """
-        FEATURE_LABELS = {
-            "dti": "Debt-to-income ratio",
-            "revol_util": "Credit utilization",
-            "int_rate": "Interest rate",
-            "annual_inc": "Annual income",
-            "loan_amnt": "Loan amount",
-            "open_acc": "Number of open accounts",
-            "pub_rec": "Public derogatory records",
-            "delinq_2yrs": "Delinquencies (2yr)",
-            "inq_last_6mths": "Recent credit inquiries",
-            "mort_acc": "Mortgage accounts",
-        }
-
         if not shap_summary:
             # Fallback when no SHAP available
             if is_underbanked:
@@ -107,13 +106,19 @@ class ExplainabilityAgent:
         for feat, val in strengths_raw:
             label = FEATURE_LABELS.get(feat, feat)
             feat_val = features.get(feat, "?")
-            strengths.append(f"{label}: {feat_val:.2f} (reduces default risk by {abs(val):.3f})")
+            if isinstance(feat_val, (int, float)):
+                strengths.append(f"{label}: {feat_val:.2f} (reduces default risk by {abs(val):.3f})")
+            else:
+                strengths.append(f"{label}: {feat_val} (reduces default risk by {abs(val):.3f})")
 
         concerns = []
         for feat, val in concerns_raw:
             label = FEATURE_LABELS.get(feat, feat)
             feat_val = features.get(feat, "?")
-            concerns.append(f"{label}: {feat_val:.2f} (increases default risk by {val:.3f})")
+            if isinstance(feat_val, (int, float)):
+                concerns.append(f"{label}: {feat_val:.2f} (increases default risk by {val:.3f})")
+            else:
+                concerns.append(f"{label}: {feat_val} (increases default risk by {val:.3f})")
 
         # Always add alternative data context for thin-file
         if is_underbanked:
@@ -126,26 +131,40 @@ class ExplainabilityAgent:
         strengths = []
         concerns = []
 
-        dti = features.get("dti", 50)
-        if dti < 30:
-            strengths.append(f"Low debt-to-income ratio ({dti:.1f}%) — good debt management")
-        elif dti > 50:
-            concerns.append(f"High debt-to-income ratio ({dti:.1f}%) — elevated leverage")
+        # Check utilization rate (Taiwan Credit feature)
+        util_rate = features.get("utilization_rate", 0.5)
+        if util_rate < 0.30:
+            strengths.append(f"Low credit utilization ({util_rate:.1%}) — responsible credit use")
+        elif util_rate > 0.70:
+            concerns.append(f"High credit utilization ({util_rate:.1%}) — may indicate financial stress")
 
-        pub_rec = features.get("pub_rec", 0)
-        delinq = features.get("delinq_2yrs", 0)
-        if pub_rec == 0 and delinq == 0:
-            strengths.append("Clean derogatory record — no public records or delinquencies")
-        else:
-            if pub_rec > 0:
-                concerns.append(f"Public derogatory records: {int(pub_rec)}")
-            if delinq > 0:
-                concerns.append(f"Recent delinquencies: {int(delinq)} in last 2 years")
+        # Check payment behavior
+        num_late = features.get("num_late_payments", 0)
+        num_ontime = features.get("num_on_time", 6)
+        if num_late == 0 and num_ontime >= 5:
+            strengths.append(f"Excellent payment history — {int(num_ontime)} on-time payments")
+        elif num_late >= 2:
+            concerns.append(f"Payment concerns — {int(num_late)} late payments in recent history")
 
-        revol = features.get("revol_util", 50)
-        if revol < 30:
-            strengths.append(f"Low credit utilization ({revol:.1f}%) — responsible credit use")
-        elif revol > 70:
-            concerns.append(f"High credit utilization ({revol:.1f}%) — may indicate financial stress")
+        # Check payment ratio
+        pay_ratio = features.get("payment_ratio", 0.1)
+        if pay_ratio > 0.5:
+            strengths.append(f"Strong payment ratio ({pay_ratio:.1%}) — paying down balances")
+        elif pay_ratio < 0.05:
+            concerns.append(f"Low payment ratio ({pay_ratio:.1%}) — minimal debt reduction")
+
+        # Check income stability
+        stability = features.get("income_stability_index", 0.5)
+        if stability > 0.7:
+            strengths.append(f"High income stability index ({stability:.2f})")
+        elif stability < 0.3:
+            concerns.append(f"Low income stability index ({stability:.2f})")
+
+        # Check credit limit
+        limit_bal = features.get("LIMIT_BAL", 100000)
+        if limit_bal > 200000:
+            strengths.append(f"Strong credit limit (NT${limit_bal:,.0f}) indicates good credit standing")
+        elif limit_bal < 50000:
+            concerns.append(f"Limited credit access (NT${limit_bal:,.0f})")
 
         return strengths[:3], concerns[:3]

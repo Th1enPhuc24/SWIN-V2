@@ -9,8 +9,8 @@ from typing import Optional
 
 RISK_TABLE = [
     # (min_score, max_score, risk_tier, decision, max_credit_vnd, rate_range)
-    (750, 1000, "Low Risk",       "APPROVE",   500_000_000, "6-10%"),
-    (600,  749, "Medium Risk",    "ESCALATE",  200_000_000, "12-18%"),
+    (740, 1000, "Low Risk",       "APPROVE",   500_000_000, "6-10%"),
+    (600,  739, "Medium Risk",    "ESCALATE",  200_000_000, "12-18%"),
     (450,  599, "High Risk",      "DENY",      0,           "N/A"),
     (0,    449, "Very High Risk", "DENY",      0,           "N/A"),
 ]
@@ -37,14 +37,12 @@ def compute_composite(
     Compute weighted composite score.
 
     Underbanked (no bank data):
-        financial * 0.00 + alternative * 0.80 + behavioral * 0.20
+        financial * 0.25 + alternative * 0.60 + behavioral * 0.15
     Standard:
         financial * 0.50 + alternative * 0.30 + behavioral * 0.20
     """
     if is_underbanked:
-        fw, aw, bw = 0.0, 0.80, 0.20
-        # When underbanked, utilize alternative score as proxy for overall behavioral discipline
-        behavioral_score = alternative_score
+        fw, aw, bw = 0.25, 0.60, 0.15
     else:
         fw, aw, bw = 0.50, 0.30, 0.20
 

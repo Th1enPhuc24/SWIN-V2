@@ -1,4 +1,18 @@
-"""Mock SME personas for demo."""
+"""Mock SME personas for demo.
+
+Bank_data fields are mapped to Taiwan Credit dataset features via feature_engine.py:
+- monthly_income → derives LIMIT_BAL, PAY_AMT*
+- dti → maps to utilization_rate
+- on_time_rate → maps to PAY_* (repayment status)
+- annual_inc → derives LIMIT_BAL
+- loan_amnt → BILL_AMT proxy
+- revol_util → utilization_rate
+- pub_rec, delinq_2yrs → num_late_payments
+- age → direct mapping to AGE
+- gender_code → SEX (1=male, 2=female in Taiwan Credit)
+- education_code → EDUCATION (1=grad, 2=uni, 3=hs, 4=other)
+- marriage_code → MARRIAGE (1=married, 2=single, 3=other)
+"""
 
 PERSONAS = {
     "borrower_001": {
@@ -17,6 +31,11 @@ PERSONAS = {
             "inq_last_6mths": 1,
             "mort_acc": 1,
             "int_rate": 9.5,
+            # Taiwan Credit mapping fields
+            "age": 40,
+            "gender_code": 1,  # male
+            "education_code": 1,  # graduate school
+            "marriage_code": 1,  # married
         },
         "utility_data": {"on_time_rate": 0.98, "months_history": 36},
         "mobile_data": {"monthly_volume": 45_000_000, "consistency_score": 0.92},
@@ -58,6 +77,11 @@ PERSONAS = {
             "inq_last_6mths": 3,
             "mort_acc": 0,
             "int_rate": 15.0,
+            # Taiwan Credit mapping fields
+            "age": 30,
+            "gender_code": 1,  # male
+            "education_code": 2,  # university
+            "marriage_code": 2,  # single
         },
         "utility_data": {"on_time_rate": 0.80, "months_history": 12},
         "mobile_data": {"monthly_volume": 10_000_000, "consistency_score": 0.65},
@@ -85,6 +109,11 @@ PERSONAS = {
             "inq_last_6mths": 5,
             "mort_acc": 0,
             "int_rate": 22.0,
+            # Taiwan Credit mapping fields
+            "age": 23,
+            "gender_code": 1,  # male
+            "education_code": 3,  # high school
+            "marriage_code": 2,  # single
         },
         "utility_data": {"on_time_rate": 0.60, "months_history": 6},
         "mobile_data": {"monthly_volume": 5_000_000, "consistency_score": 0.40},
