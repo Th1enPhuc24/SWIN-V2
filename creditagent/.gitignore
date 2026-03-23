@@ -1,0 +1,19 @@
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Environment
+.env
+
+# IDE
+.vscode/
+.idea/
+
+# Data cache
+*.csv
+!data/*.csv
+
+# OS
+.DS_Store
+Thumbs.db
